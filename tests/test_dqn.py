@@ -200,7 +200,15 @@ def test_training_waits_for_enough_transitions() -> None:
     stats = agent.training_stats()
     assert stats["grad_steps"] == 1.0 and stats["buffer_size"] == 40.0
     assert np.isfinite(stats["loss"]) and np.isfinite(stats["mean_q"])
-    assert np.isnan(agent.training_stats()["loss"])  # nothing new since the previous call
+    # A moving window: asking again without new gradient steps gives the same values.
+    assert agent.training_stats() == stats
+
+
+def test_training_stats_are_undefined_before_the_first_gradient_step() -> None:
+    stats = DQNAgent().training_stats()
+
+    assert np.isnan(stats["loss"]) and np.isnan(stats["mean_q"])
+    assert stats["grad_steps"] == 0.0
 
 
 def test_target_network_is_refreshed_on_schedule() -> None:

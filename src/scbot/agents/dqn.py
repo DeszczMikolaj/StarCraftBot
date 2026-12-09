@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -33,6 +34,8 @@ from scbot.env.actions import ACTION_NAMES, NUM_ACTIONS
 from scbot.env.observation import FEATURE_NAMES, OBS_DIM
 
 MODEL_FORMAT_VERSION = 1
+# Gradient steps averaged in training_stats (about 7 games of transitions).
+STATS_WINDOW = 1_000
 REPLAY_FORMAT_VERSION = 1
 
 
@@ -234,6 +237,10 @@ def td_targets(
     return rewards + (~terminated).to(rewards.dtype) * discounts * next_values
 
 
+def _mean(values: deque[float]) -> float:
+    return sum(values) / len(values) if values else math.nan
+
+
 def _check_contract(meta: dict[str, Any], what: str) -> None:
     """Refuse files made for a different observation vector or action list."""
     if tuple(meta["feature_names"]) != FEATURE_NAMES:
@@ -268,9 +275,8 @@ class DQNAgent(Agent):
         self.transitions = 0  # transitions observed
         self.grad_steps = 0  # gradient steps taken
         self._rng = np.random.default_rng(cfg.seed)
-        self._loss_sum = 0.0
-        self._q_sum = 0.0
-        self._stat_steps = 0
+        self._recent_losses: deque[float] = deque(maxlen=STATS_WINDOW)
+        self._recent_q: deque[float] = deque(maxlen=STATS_WINDOW)
 
     # ------------------------------------------------------------------ acting
 
@@ -350,28 +356,26 @@ class DQNAgent(Agent):
         self.grad_steps += 1
         if self.grad_steps % cfg.target_update_every == 0:
             self.target.load_state_dict(self.online.state_dict())
-        self._loss_sum += float(loss.item())
-        self._q_sum += float(q_taken.detach().mean().item())
-        self._stat_steps += 1
+        self._recent_losses.append(float(loss.item()))
+        self._recent_q.append(float(q_taken.detach().mean().item()))
 
     def end_episode(self) -> None:
         self.episodes += 1
 
     def training_stats(self) -> dict[str, float]:
-        """Mean loss and Q-value since the previous call, plus running totals.
+        """Mean loss and Q-value of the taken actions over the last ``STATS_WINDOW``
+        gradient steps, plus running totals.
 
-        Means are NaN when no gradient step happened in between.
+        A moving window rather than "since the previous call": with parallel games,
+        several episodes are often reported one right after another, with no gradient
+        step in between. The means are NaN before the first gradient step.
         """
-        steps = self._stat_steps
-        stats = {
-            "loss": self._loss_sum / steps if steps else math.nan,
-            "mean_q": self._q_sum / steps if steps else math.nan,
+        return {
+            "loss": _mean(self._recent_losses),
+            "mean_q": _mean(self._recent_q),
             "grad_steps": float(self.grad_steps),
             "buffer_size": float(len(self.buffer)),
         }
-        self._loss_sum = self._q_sum = 0.0
-        self._stat_steps = 0
-        return stats
 
     # ------------------------------------------------------------------ persistence
 
