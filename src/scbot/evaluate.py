@@ -35,8 +35,8 @@ def main() -> None:
     parser.add_argument(
         "--explore",
         action="store_true",
-        help="let the agent explore as it does in training (for a Q-table: its final "
-        "epsilon) instead of acting greedily; the agent still does not learn",
+        help="let the agent explore as it does in training (for a Q-table or a DQN "
+        "network: its final epsilon) instead of acting greedily; the agent still does not learn",
     )
     parser.add_argument("--replay-dir", help="save every game as a replay in this directory")
     parser.add_argument("--out", help="write the results to this JSON file")

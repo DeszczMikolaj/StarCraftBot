@@ -92,8 +92,8 @@ Pliki: [`play.py`](../src/scbot/play.py), [`cli_common.py`](../src/scbot/cli_com
 | Linie | Co się dzieje | Dlaczego |
 |-------|---------------|----------|
 | [`main`](../src/scbot/play.py#L51-L62) | Buduje parser opcji. Opcje środowiska i agenta są wspólne dla wszystkich skryptów, więc dodają je funkcje z `cli_common`. | Żeby `--difficulty` czy `--map` znaczyły to samo w `play`, `train_q` i `evaluate`. |
-| [`env_config_from_args`](../src/scbot/cli_common.py#L58-L68) | Zamienia opcje na obiekt `EnvConfig` (przystanek 2). | Dalej kod nie zna już argumentów, tylko konfigurację. |
-| [`build_agent`](../src/scbot/cli_common.py#L84-L91) | Tworzy agenta: losowego, skryptowego albo wczytuje tablicę Q z pliku. | Jedno miejsce, do którego dopisuje się nowe typy agentów. |
+| [`env_config_from_args`](../src/scbot/cli_common.py#L59-L69) | Zamienia opcje na obiekt `EnvConfig` (przystanek 2). | Dalej kod nie zna już argumentów, tylko konfigurację. |
+| [`build_agent`](../src/scbot/cli_common.py#L88-L101) | Tworzy agenta: losowego, skryptowego albo wczytuje z pliku tablicę Q lub sieć DQN. | Jedno miejsce, do którego dopisuje się nowe typy agentów. |
 | [`on_step`](../src/scbot/play.py#L73-L75) | Funkcja wołana po każdej decyzji. Tu wypisuje co dziesiątą. | Pętla epizodów nic nie drukuje sama; kto chce widzieć kroki, podaje taką funkcję. |
 | [`run_episode`](../src/scbot/play.py#L77-L89) | Tworzy środowisko, rozgrywa jedną grę, zawsze zamyka środowisko (`finally`). | Bez `close()` po błędzie zostałby osierocony proces gry. |
 | [`format_step`](../src/scbot/play.py#L38-L48) | Składa wiersz, który widzisz na ekranie, z `info["raw"]` i maski akcji. | To gotowa ściąga, jak czytać `info`. |
@@ -452,19 +452,19 @@ z przystanku 3 woła raz.
 
 | Linie | Co się dzieje | Dlaczego |
 |-------|---------------|----------|
-| [`parse_args`](../src/scbot/train_q.py#L28-L73) | Opcje treningu, Q-Learningu, zapisu i środowiska. | Opis każdej jest w [runbooku 04](../runbooks/04-trening-q-learning.md). |
-| [nowy albo wznowiony](../src/scbot/train_q.py#L93-L114) | Z `--resume` wczytuje tablicę; bez niego odmawia nadpisania istniejącej. | Żeby nie stracić wytrenowanej tablicy przez pomyłkę w nazwie. |
-| [numeracja](../src/scbot/train_q.py#L116-L119) | Pierwszy epizod to następny po ostatnim zapisanym w `episodes.csv`. | Wznowiony trening kontynuuje numerację. |
-| [`config.json`](../src/scbot/train_q.py#L121-L134) | Zapisuje ustawienia środowiska, agenta i dyskretyzacji. | Żeby po miesiącu było wiadomo, na czym run był liczony. |
-| [`replay_path`](../src/scbot/train_q.py#L146-L149) | Co 50. gra dostaje ścieżkę powtórki. | |
-| [`on_step`](../src/scbot/train_q.py#L151-L153) | Co 10. decyzja trafia do `steps.jsonl`. | Surowe odczyty do późniejszej analizy. |
-| [`on_episode`](../src/scbot/train_q.py#L155-L169) | Po każdej grze: wiersz do CSV i TensorBoard, wiersz na ekran, zapis tablicy, co 25 gier checkpoint. | Tablica jest na dysku po każdej grze, więc przerwanie niczego nie traci. |
-| [`run_episodes`](../src/scbot/train_q.py#L171-L184) | Tworzy tyle środowisk, ile wynosi `--num-envs`, i oddaje sterowanie pętli epizodów. | |
-| [przerwanie](../src/scbot/train_q.py#L185-L191) | Ctrl+C zapisuje tablicę; środowiska są zamykane zawsze. | |
+| [`parse_args`](../src/scbot/train_q.py#L27-L72) | Opcje treningu, Q-Learningu, zapisu i środowiska. | Opis każdej jest w [runbooku 04](../runbooks/04-trening-q-learning.md). |
+| [nowy albo wznowiony](../src/scbot/train_q.py#L83-L104) | Z `--resume` wczytuje tablicę; bez niego odmawia nadpisania istniejącej. | Żeby nie stracić wytrenowanej tablicy przez pomyłkę w nazwie. |
+| [numeracja](../src/scbot/train_q.py#L106-L109) | Pierwszy epizod to następny po ostatnim zapisanym w `episodes.csv`. | Wznowiony trening kontynuuje numerację. |
+| [`config.json`](../src/scbot/train_q.py#L111-L124) | Zapisuje ustawienia środowiska, agenta i dyskretyzacji. | Żeby po miesiącu było wiadomo, na czym run był liczony. |
+| [`replay_path`](../src/scbot/train_q.py#L136-L139) | Co 50. gra dostaje ścieżkę powtórki. | |
+| [`on_step`](../src/scbot/train_q.py#L141-L143) | Co 10. decyzja trafia do `steps.jsonl`. | Surowe odczyty do późniejszej analizy. |
+| [`on_episode`](../src/scbot/train_q.py#L145-L159) | Po każdej grze: wiersz do CSV i TensorBoard, wiersz na ekran, zapis tablicy, co 25 gier checkpoint. | Tablica jest na dysku po każdej grze, więc przerwanie niczego nie traci. |
+| [`run_episodes`](../src/scbot/train_q.py#L161-L174) | Tworzy tyle środowisk, ile wynosi `--num-envs`, i oddaje sterowanie pętli epizodów. | |
+| [przerwanie](../src/scbot/train_q.py#L175-L181) | Ctrl+C zapisuje tablicę; środowiska są zamykane zawsze. | |
 
-W `run_logging.py`: [`EPISODE_COLUMNS`](../src/scbot/run_logging.py#L14) to kolumny
-`episodes.csv`, [`episode_row`](../src/scbot/run_logging.py#L39) składa jeden wiersz,
-a [`RunLogger`](../src/scbot/run_logging.py#L71) pisze do CSV, JSONL i TensorBoard.
+W `run_logging.py`: [`EPISODE_COLUMNS`](../src/scbot/run_logging.py#L16) to kolumny
+`episodes.csv`, [`episode_row`](../src/scbot/run_logging.py#L50) składa jeden wiersz,
+a [`RunLogger`](../src/scbot/run_logging.py#L83) pisze do CSV, JSONL i TensorBoard.
 
 **Sprawdź sam.** Krótki trening na dwóch grach naraz, z dwuminutowymi grami:
 
