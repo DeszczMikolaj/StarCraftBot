@@ -1,10 +1,8 @@
 from pathlib import Path
-from typing import cast
 
 import numpy as np
 import pytest
 import torch
-from torch import nn
 
 from scbot.agents.dqn import (
     DQNAgent,
@@ -35,10 +33,10 @@ def only(*actions: MacroAction) -> np.ndarray:
 
 def set_constant_outputs(agent: DQNAgent, values: list[float]) -> None:
     """Make the online network return ``values`` for every observation."""
-    last = cast(nn.Linear, agent.online.layers[-1])  # Sequential items are typed as Module
+    head = agent.online.head
     with torch.no_grad():
-        last.weight.zero_()
-        last.bias.copy_(torch.tensor(values))
+        head.weight.zero_()
+        head.bias.copy_(torch.tensor(values))
 
 
 def small_config(
@@ -48,6 +46,7 @@ def small_config(
     learning_starts: int = 32,
     target_update_every: int = 50,
     seed: int = 1,
+    dueling: bool = False,
 ) -> DQNConfig:
     """A configuration that learns within a unit test's budget, always exploring."""
     return DQNConfig(
@@ -61,6 +60,7 @@ def small_config(
         epsilon_start=1.0,
         epsilon_end=1.0,
         seed=seed,
+        dueling=dueling,
     )
 
 
@@ -105,6 +105,32 @@ def test_epsilon_decays_linearly_per_finished_episode() -> None:
     for _ in range(20):
         agent.end_episode()
     assert agent.epsilon == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize("dueling", [False, True])
+def test_untrained_network_values_every_action_at_about_initial_q(dueling: bool) -> None:
+    agent = DQNAgent(DQNConfig(dueling=dueling, initial_q=0.5))
+
+    for obs in (observation(), observation(minerals=400, workers=30, marines=20)):
+        values = agent.q_values(obs)
+        assert values.mean() == pytest.approx(0.5, abs=0.1)
+        assert np.ptp(values) < 0.5  # only the random initial weights spread them
+
+
+def test_dueling_network_combines_value_and_advantages() -> None:
+    agent = DQNAgent(DQNConfig(dueling=True))
+    advantages = [float(i) for i in range(NUM_ACTIONS)]
+    set_constant_outputs(agent, advantages)  # the head holds the advantages
+    value_head = agent.online.value_head
+    assert value_head is not None
+    with torch.no_grad():
+        value_head.weight.zero_()
+        value_head.bias.fill_(2.0)
+
+    values = agent.q_values(observation())
+
+    mean_advantage = sum(advantages) / NUM_ACTIONS
+    np.testing.assert_allclose(values, [2.0 + a - mean_advantage for a in advantages], rtol=1e-6)
 
 
 def test_same_seed_gives_the_same_network() -> None:
@@ -164,9 +190,10 @@ def test_td_targets_take_the_action_from_the_online_network() -> None:
 # ---------------------------------------------------------------- learning
 
 
-def test_learns_the_better_action_on_a_two_step_task() -> None:
+@pytest.mark.parametrize("dueling", [False, True])
+def test_learns_the_better_action_on_a_two_step_task(dueling: bool) -> None:
     """Reward arrives only after the second step, so it must propagate back."""
-    agent = DQNAgent(small_config(gamma=0.9))
+    agent = DQNAgent(small_config(gamma=0.9, dueling=dueling))
     start, middle, end = observation(minerals=0), observation(minerals=120), observation()
     mask = only(MacroAction.NO_OP, MacroAction.TRAIN_MARINE)
 
@@ -283,8 +310,9 @@ def test_replay_buffer_is_restored_exactly(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- persistence
 
 
-def test_saved_model_is_restored_exactly(tmp_path: Path) -> None:
-    agent = DQNAgent(small_config(seed=7))
+@pytest.mark.parametrize("dueling", [False, True])
+def test_saved_model_is_restored_exactly(tmp_path: Path, dueling: bool) -> None:
+    agent = DQNAgent(small_config(seed=7, dueling=dueling))
     rng = np.random.default_rng(0)
     for _ in range(60):
         obs = rng.random(OBS_DIM).astype(np.float32)

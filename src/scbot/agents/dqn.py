@@ -9,9 +9,21 @@ learns every bucket separately). The update is the Double DQN rule
 where the argmax runs over the actions available in ``s'`` and ``dt`` is the game time
 between the two decisions, measured in decision intervals (decision points are not
 evenly spaced, see ``MacroBot``). The online network picks the next action and the
-target network, a copy refreshed every few thousand updates, rates it; this split
-reduces the overestimation of plain DQN. Transitions are stored in a replay buffer
-and learned from in random mini-batches.
+target network, a copy refreshed every thousand gradient steps by default, rates it;
+this split reduces the overestimation of plain DQN. Transitions are stored in a replay
+buffer and learned from in random mini-batches.
+
+Two options, both off by default:
+
+- ``dueling``: the network ends in two heads, a state value ``V(s)`` and per-action
+  advantages ``A(s, a)``, combined as ``Q = V + A - mean(A)``. ``V`` learns from every
+  transition, whichever action was taken, which helps when many actions are worth
+  about the same.
+- ``initial_q``: the output bias starts at this value, so an untrained network rates
+  every action at about ``initial_q``. This is the counterpart of Model A's
+  ``initial_q``. Above the typical values it makes untried actions look attractive,
+  and it lowers the target for waiting (discounted over up to 7 intervals) below
+  the target for acting (one interval).
 """
 
 from __future__ import annotations
@@ -33,7 +45,7 @@ from scbot.agents.base import Agent
 from scbot.env.actions import ACTION_NAMES, NUM_ACTIONS
 from scbot.env.observation import FEATURE_NAMES, OBS_DIM
 
-MODEL_FORMAT_VERSION = 1
+MODEL_FORMAT_VERSION = 2  # 2: trunk and head(s) as separate modules
 # Gradient steps averaged in training_stats (about 7 games of transitions).
 STATS_WINDOW = 1_000
 REPLAY_FORMAT_VERSION = 1
@@ -50,6 +62,8 @@ class DQNConfig:
     target_update_every: int = 1_000  # gradient steps between copies to the target network
     grad_clip: float = 10.0  # maximum gradient norm
     hidden: tuple[int, ...] = (128, 128)  # sizes of the hidden layers
+    dueling: bool = False  # separate state-value and advantage heads
+    initial_q: float = 0.0  # value an untrained network gives every action
     epsilon_start: float = 1.0  # exploration rate in the first episode
     epsilon_end: float = 0.05  # exploration rate after the decay
     epsilon_decay_episodes: int = 150  # episodes over which epsilon falls linearly
@@ -71,21 +85,46 @@ class DQNConfig:
 
 
 class QNetwork(nn.Module):
-    """Fully connected network: observation vector in, one value per macro action out."""
+    """Fully connected network: observation vector in, one value per macro action out.
 
-    def __init__(self, obs_dim: int, n_actions: int, hidden: Sequence[int]) -> None:
+    A trunk of hidden layers feeds either one head with the Q-values or, with
+    ``dueling``, a state-value head and an advantage head (see the module docstring).
+    """
+
+    def __init__(
+        self,
+        obs_dim: int,
+        n_actions: int,
+        hidden: Sequence[int],
+        *,
+        dueling: bool = False,
+        initial_q: float = 0.0,
+    ) -> None:
         super().__init__()
         layers: list[nn.Module] = []
         width = obs_dim
         for size in hidden:
             layers += [nn.Linear(width, size), nn.ReLU()]
             width = size
-        layers.append(nn.Linear(width, n_actions))
-        self.layers = nn.Sequential(*layers)
+        self.trunk = nn.Sequential(*layers)
+        # Q-values, or the advantages when dueling.
+        self.head = nn.Linear(width, n_actions)
+        self.value_head: nn.Linear | None = nn.Linear(width, 1) if dueling else None
+        # The bias that carries the starting level: V's in a dueling network, where the
+        # mean advantage is subtracted, otherwise the Q head's.
+        level_bias = self.head.bias if self.value_head is None else self.value_head.bias
+        nn.init.constant_(level_bias, initial_q)
+        if self.value_head is not None:
+            nn.init.zeros_(self.head.bias)
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
-        values: torch.Tensor = self.layers(obs)
-        return values
+        features: torch.Tensor = self.trunk(obs)
+        out: torch.Tensor = self.head(features)
+        if self.value_head is None:
+            return out
+        state_value: torch.Tensor = self.value_head(features)
+        # Subtracting the mean makes the split into V and A unique.
+        return state_value + out - out.mean(dim=1, keepdim=True)
 
 
 @dataclass(frozen=True)
@@ -265,8 +304,8 @@ class DQNAgent(Agent):
         # Seed the weight initialisation without touching the global torch RNG.
         with torch.random.fork_rng():
             torch.manual_seed(cfg.seed)
-            self.online = QNetwork(OBS_DIM, NUM_ACTIONS, cfg.hidden)
-        self.target = QNetwork(OBS_DIM, NUM_ACTIONS, cfg.hidden)
+            self.online = self._network()
+        self.target = self._network()
         self.target.load_state_dict(self.online.state_dict())
         self.target.requires_grad_(False)
         self.optimizer = torch.optim.Adam(self.online.parameters(), lr=cfg.lr)
@@ -277,6 +316,12 @@ class DQNAgent(Agent):
         self._rng = np.random.default_rng(cfg.seed)
         self._recent_losses: deque[float] = deque(maxlen=STATS_WINDOW)
         self._recent_q: deque[float] = deque(maxlen=STATS_WINDOW)
+
+    def _network(self) -> QNetwork:
+        cfg = self.config
+        return QNetwork(
+            OBS_DIM, NUM_ACTIONS, cfg.hidden, dueling=cfg.dueling, initial_q=cfg.initial_q
+        )
 
     # ------------------------------------------------------------------ acting
 

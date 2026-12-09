@@ -83,12 +83,14 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 def test_training_writes_the_model_buffer_and_logs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    train(monkeypatch, tmp_path, "--episodes", "3")
+    train(monkeypatch, tmp_path, "--episodes", "3", "--dueling", "--initial-q", "0.5")
     run_dir = tmp_path / "test"
 
     agent = DQNAgent.load(run_dir / "model.pt")
     assert agent.episodes == 3
     assert agent.config.hidden == (16, 16)
+    assert agent.config.dueling and agent.config.initial_q == 0.5
+    assert agent.online.value_head is not None
     assert len(ReplayBuffer.load(run_dir / "replay.npz")) == 3 * GAME_LENGTH
     assert (run_dir / "checkpoints" / "model_ep00002.pt").exists()
     assert (run_dir / "config.json").exists()

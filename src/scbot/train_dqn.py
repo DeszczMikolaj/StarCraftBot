@@ -86,6 +86,17 @@ def parse_args() -> argparse.Namespace:
         default=list(defaults.hidden),
         help="hidden layer sizes (default: %(default)s)",
     )
+    agent.add_argument(
+        "--dueling",
+        action="store_true",
+        help="split the network's output into a state value and per-action advantages",
+    )
+    agent.add_argument(
+        "--initial-q",
+        type=float,
+        default=defaults.initial_q,
+        help="value an untrained network gives every action (default: %(default)s)",
+    )
     agent.add_argument("--epsilon-start", type=float, default=defaults.epsilon_start)
     agent.add_argument("--epsilon-end", type=float, default=defaults.epsilon_end)
     agent.add_argument(
@@ -128,6 +139,8 @@ def config_from_args(args: argparse.Namespace) -> DQNConfig:
             target_update_every=args.target_update_every,
             grad_clip=args.grad_clip,
             hidden=tuple(args.hidden),
+            dueling=args.dueling,
+            initial_q=args.initial_q,
             epsilon_start=args.epsilon_start,
             epsilon_end=args.epsilon_end,
             epsilon_decay_episodes=args.epsilon_decay_episodes,
@@ -192,7 +205,9 @@ def main() -> None:
     )
     print(
         f"run: {run_dir} | map={env_config.map_name} opponent={env_config.difficulty} | "
-        f"network: {OBS_DIM} -> {' -> '.join(map(str, agent.config.hidden))} -> {NUM_ACTIONS} | "
+        f"network: {OBS_DIM} -> {' -> '.join(map(str, agent.config.hidden))} -> {NUM_ACTIONS}"
+        f"{' (dueling)' if agent.config.dueling else ''}, "
+        f"initial Q {agent.config.initial_q:g} | "
         f"decision interval {env_config.seconds_per_interval:.2f} s of game time | "
         f"{args.num_envs} game(s) in parallel",
         flush=True,
