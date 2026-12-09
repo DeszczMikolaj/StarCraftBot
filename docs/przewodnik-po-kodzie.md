@@ -92,8 +92,8 @@ Pliki: [`play.py`](../src/scbot/play.py), [`cli_common.py`](../src/scbot/cli_com
 | Linie | Co się dzieje | Dlaczego |
 |-------|---------------|----------|
 | [`main`](../src/scbot/play.py#L51-L62) | Buduje parser opcji. Opcje środowiska i agenta są wspólne dla wszystkich skryptów, więc dodają je funkcje z `cli_common`. | Żeby `--difficulty` czy `--map` znaczyły to samo w `play`, `train_q` i `evaluate`. |
-| [`env_config_from_args`](../src/scbot/cli_common.py#L58-L68) | Zamienia opcje na obiekt `EnvConfig` (przystanek 2). | Dalej kod nie zna już argumentów, tylko konfigurację. |
-| [`build_agent`](../src/scbot/cli_common.py#L84-L91) | Tworzy agenta: losowego, skryptowego albo wczytuje tablicę Q z pliku. | Jedno miejsce, do którego dopisuje się nowe typy agentów. |
+| [`env_config_from_args`](../src/scbot/cli_common.py#L59-L69) | Zamienia opcje na obiekt `EnvConfig` (przystanek 2). | Dalej kod nie zna już argumentów, tylko konfigurację. |
+| [`build_agent`](../src/scbot/cli_common.py#L88-L101) | Tworzy agenta: losowego, skryptowego albo wczytuje z pliku tablicę Q lub sieć DQN. | Jedno miejsce, do którego dopisuje się nowe typy agentów. |
 | [`on_step`](../src/scbot/play.py#L73-L75) | Funkcja wołana po każdej decyzji. Tu wypisuje co dziesiątą. | Pętla epizodów nic nie drukuje sama; kto chce widzieć kroki, podaje taką funkcję. |
 | [`run_episode`](../src/scbot/play.py#L77-L89) | Tworzy środowisko, rozgrywa jedną grę, zawsze zamyka środowisko (`finally`). | Bez `close()` po błędzie zostałby osierocony proces gry. |
 | [`format_step`](../src/scbot/play.py#L38-L48) | Składa wiersz, który widzisz na ekranie, z `info["raw"]` i maski akcji. | To gotowa ściąga, jak czytać `info`. |

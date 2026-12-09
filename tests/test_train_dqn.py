@@ -1,14 +1,18 @@
-"""The DQN training script, end to end, on scripted fake games instead of StarCraft II."""
+"""The DQN training script and its use in evaluate, end to end, on scripted fake games
+instead of StarCraft II."""
 
+import argparse
 import csv
+import json
 import sys
 from pathlib import Path
 
 import pytest
 import torch
 
-from scbot import train_dqn
+from scbot import evaluate, train_dqn
 from scbot.agents.dqn import DQNAgent, ReplayBuffer
+from scbot.cli_common import build_agent
 from scbot.config import EnvConfig
 from scbot.env.actions import ACTION_NAMES
 from scbot.env.bridge import StepData
@@ -117,3 +121,27 @@ def test_refuses_to_overwrite_a_run(monkeypatch: pytest.MonkeyPatch, tmp_path: P
 def test_rejects_inconsistent_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="invalid DQN settings"):
         train(monkeypatch, tmp_path, "--episodes", "1", "--learning-starts", "4")
+
+
+def test_build_agent_loads_a_saved_network(tmp_path: Path) -> None:
+    path = DQNAgent().save(tmp_path / "model.pt")
+
+    agent = build_agent(argparse.Namespace(agent="dqn", model=str(path), seed=0))
+
+    assert isinstance(agent, DQNAgent)
+    with pytest.raises(SystemExit, match="requires --model"):
+        build_agent(argparse.Namespace(agent="dqn", model=None, seed=0))
+
+
+def test_evaluate_plays_a_trained_network(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    train(monkeypatch, tmp_path, "--episodes", "2")
+    out = tmp_path / "eval.json"
+    monkeypatch.setattr(evaluate, "SC2MacroEnv", LoggableFakeEnv)
+    argv = ["evaluate", "--agent", "dqn", "--model", str(tmp_path / "test" / "model.pt")]
+    argv += ["--episodes", "3", "--num-envs", "2", "--out", str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    evaluate.main()
+
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert (result["agent"], result["games"], result["wins"]) == ("dqn", 3, 3)

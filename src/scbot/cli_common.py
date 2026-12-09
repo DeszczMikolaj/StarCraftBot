@@ -6,11 +6,12 @@ import argparse
 from dataclasses import replace
 
 from scbot.agents.base import Agent
+from scbot.agents.dqn import DQNAgent
 from scbot.agents.qlearning import TabularQAgent
 from scbot.agents.simple import RandomAgent, ScriptedAgent
 from scbot.config import DIFFICULTIES, EnvConfig
 
-AGENT_CHOICES = ("random", "scripted", "q")
+AGENT_CHOICES = ("random", "scripted", "q", "dqn")
 
 
 def add_env_arguments(parser: argparse.ArgumentParser) -> None:
@@ -74,10 +75,13 @@ def add_agent_arguments(parser: argparse.ArgumentParser, default: str = "scripte
         "--agent",
         default=default,
         choices=AGENT_CHOICES,
-        help="random, scripted (hand-written build order) or q (saved Q-table); "
-        "default: %(default)s",
+        help="random, scripted (hand-written build order), q (saved Q-table) "
+        "or dqn (saved DQN network); default: %(default)s",
     )
-    group.add_argument("--model", help="path to a saved Q-table (.npz), required for --agent q")
+    group.add_argument(
+        "--model",
+        help="saved model, required for --agent q (qtable.npz) and --agent dqn (model.pt)",
+    )
     group.add_argument("--seed", type=int, default=0, help="base random seed (default: 0)")
 
 
@@ -86,6 +90,12 @@ def build_agent(args: argparse.Namespace) -> Agent:
         return RandomAgent(seed=args.seed)
     if args.agent == "scripted":
         return ScriptedAgent()
-    if not args.model:
-        raise SystemExit("--agent q requires --model <path to qtable.npz>")
-    return TabularQAgent.load(args.model)
+    if args.agent == "q":
+        if not args.model:
+            raise SystemExit("--agent q requires --model <path to qtable.npz>")
+        return TabularQAgent.load(args.model)
+    if args.agent == "dqn":
+        if not args.model:
+            raise SystemExit("--agent dqn requires --model <path to model.pt>")
+        return DQNAgent.load(args.model)
+    raise SystemExit(f"unknown agent: {args.agent!r}")
