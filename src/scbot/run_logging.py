@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import json
+import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -36,9 +38,19 @@ EPISODE_COLUMNS: tuple[str, ...] = (
 )
 
 
+def last_logged_episode(run_dir: Path) -> int:
+    """Number of the last episode in ``episodes.csv`` (0 when the file does not exist)."""
+    path = run_dir / "episodes.csv"
+    if not path.exists():
+        return 0
+    with path.open(newline="", encoding="utf-8") as file:
+        return max((int(row["episode"]) for row in csv.DictReader(file)), default=0)
+
+
 def episode_row(
-    episode: int, summary: EpisodeSummary, epsilon: float, q_states: int
+    episode: int, summary: EpisodeSummary, epsilon: float, q_states: int | None = None
 ) -> dict[str, Any]:
+    """One row of ``episodes.csv``. ``q_states`` (tabular agents only) is left empty if None."""
     final = summary["final_raw"]
     row: dict[str, Any] = {
         "episode": episode,
@@ -69,12 +81,14 @@ def episode_row(
 
 
 class RunLogger:
-    """Appends to ``episodes.csv`` and ``steps.jsonl`` and mirrors scalars to TensorBoard."""
+    """Appends to ``episodes.csv``, ``agent_stats.csv`` and ``steps.jsonl`` and mirrors
+    scalars to TensorBoard."""
 
     def __init__(self, run_dir: Path, *, tensorboard: bool = True) -> None:
         self.run_dir = run_dir
         run_dir.mkdir(parents=True, exist_ok=True)
         self._episodes_path = run_dir / "episodes.csv"
+        self._agent_stats_path = run_dir / "agent_stats.csv"
         self._steps_path = run_dir / "steps.jsonl"
         self._writer = None
         if tensorboard:
@@ -118,7 +132,6 @@ class RunLogger:
             "episode/decisions": row["decisions"],
             "episode/invalid_actions": row["invalid_actions"],
             "agent/epsilon": row["epsilon"],
-            "agent/q_states": row["q_states"],
             "game/score": row["score"],
             "game/marines_trained": row["marines_trained"],
             "game/workers_trained": row["workers_trained"],
@@ -126,6 +139,8 @@ class RunLogger:
             "game/value_killed": row["value_killed"],
             "game/value_lost": row["value_lost"],
         }
+        if row["q_states"] is not None:
+            scalars["agent/q_states"] = row["q_states"]
         for name in REWARD_COMPONENTS:
             scalars[f"reward/{name}"] = row[f"reward_{name}"]
         decisions = max(row["decisions"], 1)
@@ -133,6 +148,27 @@ class RunLogger:
             scalars[f"action_share/{name}"] = row[f"action_{name}"] / decisions
         for tag, value in scalars.items():
             self._writer.add_scalar(tag, value, episode)
+        self._writer.flush()
+
+    def log_agent_stats(self, episode: int, stats: Mapping[str, float]) -> None:
+        """Store an agent's own training statistics (e.g. loss) for one episode.
+
+        They go to ``agent_stats.csv``, whose columns are fixed by the first call, and to
+        TensorBoard under ``agent/``. NaN marks a value that is not defined yet (e.g. the
+        loss before the first gradient step); TensorBoard skips it.
+        """
+        is_new = not self._agent_stats_path.exists()
+        with self._agent_stats_path.open("a", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=["episode", *stats])
+            if is_new:
+                writer.writeheader()
+            writer.writerow({"episode": episode, **stats})
+
+        if self._writer is None:
+            return
+        for name, value in stats.items():
+            if math.isfinite(value):
+                self._writer.add_scalar(f"agent/{name}", value, episode)
         self._writer.flush()
 
     def close(self) -> None:

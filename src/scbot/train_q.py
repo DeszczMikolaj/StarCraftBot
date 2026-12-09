@@ -10,7 +10,6 @@ TensorBoard logs and a few replays. ``--resume`` continues an existing run.
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 from collections import deque
 from dataclasses import asdict
@@ -19,7 +18,7 @@ from pathlib import Path
 from scbot.agents.qlearning import QLearningConfig, TabularQAgent
 from scbot.cli_common import add_env_arguments, env_config_from_args
 from scbot.env.sc2_env import SC2MacroEnv
-from scbot.run_logging import RunLogger, episode_row
+from scbot.run_logging import RunLogger, episode_row, last_logged_episode
 from scbot.runner import EpisodeSummary, StepRecord, run_episodes
 
 WINRATE_WINDOW = 20
@@ -71,15 +70,6 @@ def parse_args() -> argparse.Namespace:
     output.add_argument("--no-tensorboard", action="store_true")
     add_env_arguments(parser)
     return parser.parse_args()
-
-
-def last_logged_episode(run_dir: Path) -> int:
-    """Number of the last episode in ``episodes.csv`` (0 when the file does not exist)."""
-    path = run_dir / "episodes.csv"
-    if not path.exists():
-        return 0
-    with path.open(newline="", encoding="utf-8") as file:
-        return max((int(row["episode"]) for row in csv.DictReader(file)), default=0)
 
 
 def main() -> None:
